@@ -117,9 +117,9 @@ export default function LineagePage() {
         console.error("[LineagePage] Failed to save claim:", err);
       }
 
-      // Show PDF highlighter if we have a pinpointed sentence and a direct Supabase URL
-      if (result.found && result.exact_sentence && result.page_number != null && result.supabaseUrl) {
-        setPdfUrl(result.supabaseUrl);
+      // Show PDF highlighter if we have a pinpointed sentence and a valid paperId
+      if (result.found && result.exact_sentence && result.page_number != null && result.paperId) {
+        setPdfUrl(`/api/papers/${result.paperId}/pdf`);
       }
     },
     [chainRootId]

@@ -14,6 +14,7 @@ export async function GET() {
       id: true,
       title: true,
       geminiUri: true,
+      supabaseUrl: true,
       uploadedAt: true,
     },
   });
@@ -23,6 +24,7 @@ export async function GET() {
       id: p.id,
       title: p.title,
       ready: !!p.geminiUri,
+      supabaseUrl: p.supabaseUrl ?? null,
       uploadedAt: p.uploadedAt,
     }))
   );
