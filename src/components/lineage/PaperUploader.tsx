@@ -55,16 +55,20 @@ export default function PaperUploader({ onUploadComplete, onMount }: Props) {
             upsert: false,
           });
 
-        if (!storageError) {
-          const { data: { publicUrl } } = supabase.storage
-            .from("papers")
-            .getPublicUrl(fileName);
-          supabaseUrl = publicUrl;
-        } else {
-          console.warn("[PaperUploader] Supabase upload failed (non-fatal):", storageError);
+        if (storageError) {
+          console.error("[PaperUploader] Supabase upload failed:", storageError);
+          throw new Error(
+            `Supabase Storage upload failed: ${storageError.message}. (Tip: Ensure you have set an INSERT policy for the 'papers' bucket in Supabase Console)`
+          );
         }
+
+        const { data: { publicUrl } } = supabase.storage
+          .from("papers")
+          .getPublicUrl(fileName);
+        supabaseUrl = publicUrl;
       } catch (err) {
-        console.warn("[PaperUploader] Supabase step failed (non-fatal):", err);
+        console.error("[PaperUploader] Supabase step failed:", err);
+        throw err;
       }
 
       // 1. Get resumable upload URL from backend (bypasses Vercel limits)
