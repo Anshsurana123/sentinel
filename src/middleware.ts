@@ -1,11 +1,18 @@
 import { updateSession } from "@/lib/supabase/middleware";
 import { NextResponse, type NextRequest } from "next/server";
 
-export async function proxy(request: NextRequest) {
+export default async function middleware(request: NextRequest) {
   const { response, user } = await updateSession(request);
   const { pathname } = request.nextUrl;
 
-  const publicRoutes = ["/auth", "/auth/callback", "/rosetta", "/api/rosetta"];
+  // Add /api/papers to publicRoutes so the PDF viewer can fetch PDFs without getting blocked by auth middleware
+  const publicRoutes = [
+    "/auth",
+    "/auth/callback",
+    "/rosetta",
+    "/api/rosetta",
+    "/api/papers",
+  ];
   const isPublic = publicRoutes.some((route) => pathname.startsWith(route));
 
   if (!user && !isPublic) {
