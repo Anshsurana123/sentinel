@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { Document, Page, pdfjs } from "react-pdf";
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
@@ -25,6 +25,13 @@ export default function PDFHighlighter({
   const [currentPage, setCurrentPage] = useState<number>(pageNumber || 1);
   const [loadError, setLoadError] = useState<string | null>(null);
 
+  // Keep currentPage in sync when the pageNumber prop changes
+  useEffect(() => {
+    if (pageNumber) {
+      setCurrentPage(pageNumber);
+    }
+  }, [pageNumber]);
+
   const onDocumentLoadSuccess = ({ numPages }: { numPages: number }) => {
     setNumPages(numPages);
     setCurrentPage(pageNumber || 1);
@@ -37,36 +44,65 @@ export default function PDFHighlighter({
   };
 
   const customTextRenderer = useCallback(
-    ({ str }: { str: string }): React.ReactNode => {
+    ({ str }: { str: string }): string => {
       if (!exactSentence || !str || str.trim().length < 2) return str;
 
-      const stopWords = new Set(["the", "and", "for", "are", "but", "not", "you", "all", "can", "her", "was", "one", "our", "out", "had", "has", "have", "that", "with", "this", "from", "they", "will", "been", "were", "said", "each", "which", "their", "time", "more", "very", "when", "come", "here", "just", "like", "long", "make", "many", "over", "such", "take", "than", "them", "well", "also"]);
+      // 1. Try case-insensitive exact matching first if the entire sentence is within this text chunk
+      const exactIndex = str.toLowerCase().indexOf(exactSentence.toLowerCase());
+      if (exactIndex !== -1) {
+        const matchText = str.slice(exactIndex, exactIndex + exactSentence.length);
+        const before = str.slice(0, exactIndex);
+        const after = str.slice(exactIndex + exactSentence.length);
+        
+        const escapeHTML = (text: string) =>
+          text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        
+        return `${escapeHTML(before)}<mark style="background: rgba(0, 255, 65, 0.25); color: #00ff41; border-bottom: 2px solid #00ff41; padding: 0 2px;">${escapeHTML(matchText)}</mark>${escapeHTML(after)}`;
+      }
 
-      const significantWords = exactSentence
+      // 2. Otherwise, perform robust word-based matching for chunks split by PDF.js
+      const stopWords = new Set([
+        "the", "and", "for", "are", "but", "not", "you", "all", "can", "her", "was", "one", "our", "out",
+        "had", "has", "have", "that", "with", "this", "from", "they", "will", "been", "were", "said",
+        "each", "which", "their", "time", "more", "very", "when", "come", "here", "just", "like", "long",
+        "make", "many", "over", "such", "take", "than", "them", "well", "also", "about", "would", "there"
+      ]);
+
+      // Split the target sentence into significant words (excluding small stop words)
+      const targetWords = exactSentence
         .split(/\s+/)
-        .filter(w => w.length >= 4 && !stopWords.has(w.toLowerCase().replace(/[^a-z]/g, "")))
-        .map(w => w.replace(/[^a-zA-Z0-9]/g, "").toLowerCase())
+        .map(w => w.replace(/^[^a-zA-Z0-9]+|[^a-zA-Z0-9]+$/g, "")) // trim leading/trailing punctuation
+        .filter(w => w.length >= 3 && !stopWords.has(w.toLowerCase()))
         .filter(Boolean);
 
-      if (significantWords.length === 0) return str;
+      if (targetWords.length === 0) {
+        return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      }
 
-      const strClean = str.toLowerCase().replace(/[^a-z0-9\s]/g, "");
-      const hasMatch = significantWords.some(word => strClean.includes(word));
+      // Sort targets longest-first to prevent greedy matching issues (e.g. Node.js before Node)
+      const sortedTargets = [...targetWords].sort((a, b) => b.length - a.length);
+      const escapedTargets = sortedTargets.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+      
+      // Match full words at boundaries (if they start/end with an alphanumeric character)
+      const patterns = escapedTargets.map(w => {
+        const startBoundary = /^[a-zA-Z0-9]/.test(w) ? "\\b" : "";
+        const endBoundary = /[a-zA-Z0-9]$/.test(w) ? "\\b" : "";
+        return `${startBoundary}${w}${endBoundary}`;
+      });
 
-      if (!hasMatch) return str;
+      const regex = new RegExp(`(${patterns.join("|")})`, "gi");
 
-      return (
-        <mark
-          style={{
-            background: "rgba(0, 255, 65, 0.2)",
-            color: "#00ff41",
-            borderBottom: "2px solid #00ff41",
-            padding: "0 2px",
-          }}
-        >
-          {str}
-        </mark>
-      );
+      const parts = str.split(regex);
+      return parts
+        .map((part, index) => {
+          const isMatch = index % 2 === 1;
+          const escapedPart = part.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+          if (isMatch && part.trim().length > 0) {
+            return `<mark style="background: rgba(0, 255, 65, 0.25); color: #00ff41; border-bottom: 2px solid #00ff41; padding: 0 2px;">${escapedPart}</mark>`;
+          }
+          return escapedPart;
+        })
+        .join("");
     },
     [exactSentence]
   );
@@ -138,6 +174,7 @@ export default function PDFHighlighter({
           }
         >
           <Page
+            key={`page_${currentPage}_${exactSentence}`}
             pageNumber={currentPage}
             customTextRenderer={customTextRenderer as any}
             renderAnnotationLayer={true}
