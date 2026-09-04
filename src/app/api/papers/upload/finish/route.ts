@@ -1,26 +1,57 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { GoogleAIFileManager } from "@google/generative-ai/server";
 import { requireUser } from "@/lib/auth";
+import { uploadFinishSchema } from "@/lib/validation";
+import { getFileManager, isGeminiConfigured } from "@/lib/gemini";
 
 export async function POST(req: NextRequest) {
   const { user, errorResponse } = await requireUser();
   if (errorResponse) return errorResponse;
 
+  let body: unknown;
   try {
-    const { title, uniqueTitle, supabaseUrl } = await req.json();
+    body = await req.json();
+  } catch {
+    return NextResponse.json(
+      { error: "Invalid JSON body", code: "INVALID_JSON" },
+      { status: 400 }
+    );
+  }
 
-    if (!title || !uniqueTitle) {
-      return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
-    }
+  const validation = uploadFinishSchema.safeParse(body);
+  if (!validation.success) {
+    return NextResponse.json(
+      {
+        error: "Validation failed",
+        code: "INVALID_INPUT",
+        details: validation.error.format(),
+      },
+      { status: 400 }
+    );
+  }
 
-    // Since the browser hits a CORS error due to a Gemini bug, we verify the upload here
-    const fileManager = new GoogleAIFileManager(process.env.GOOGLE_API_KEY!);
+  if (!isGeminiConfigured()) {
+    return NextResponse.json(
+      {
+        error: "Gemini API is not configured in this environment",
+        code: "SERVICE_UNAVAILABLE",
+      },
+      { status: 503 }
+    );
+  }
+
+  try {
+    const { title, uniqueTitle, supabaseUrl } = validation.data;
+
+    const fileManager = getFileManager();
     const files = await fileManager.listFiles();
 
     const uploadedFile = files.files?.find((f) => f.displayName === uniqueTitle);
     if (!uploadedFile) {
-      return NextResponse.json({ error: "File upload verification failed" }, { status: 404 });
+      return NextResponse.json(
+        { error: "File upload verification failed", code: "NOT_FOUND" },
+        { status: 404 }
+      );
     }
 
     const paper = await prisma.paper.create({
@@ -39,8 +70,11 @@ export async function POST(req: NextRequest) {
       geminiUri: uploadedFile.uri,
       supabaseUrl: paper.supabaseUrl,
     });
-  } catch (err) {
-    console.error("[upload/finish]", err);
-    return NextResponse.json({ error: "Failed to save paper metadata" }, { status: 500 });
+  } catch (err: any) {
+    console.error("[upload/finish] Error:", err?.message ?? err);
+    return NextResponse.json(
+      { error: "Failed to save paper metadata", code: "INTERNAL_ERROR" },
+      { status: 500 }
+    );
   }
 }

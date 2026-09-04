@@ -28,28 +28,60 @@ export async function POST(req: NextRequest) {
   const { user, errorResponse } = await requireUser();
   if (errorResponse) return errorResponse;
 
+  let body: unknown;
   try {
-    const { eventId, uncoveredTopics } = await req.json();
+    body = await req.json();
+  } catch {
+    return NextResponse.json(
+      { error: "Invalid JSON body", code: "INVALID_JSON" },
+      { status: 400 }
+    );
+  }
 
-    if (!eventId || !uncoveredTopics?.trim()) {
-      return NextResponse.json(
-        { error: "Missing eventId or uncoveredTopics" },
-        { status: 400 }
-      );
-    }
+  const { generatePlanSchema } = await import("@/lib/validation");
+  const { isGeminiConfigured } = await import("@/lib/gemini");
 
+  const validation = generatePlanSchema.safeParse(body);
+  if (!validation.success) {
+    return NextResponse.json(
+      {
+        error: "Validation failed",
+        code: "INVALID_INPUT",
+        details: validation.error.format(),
+      },
+      { status: 400 }
+    );
+  }
+
+  const { eventId, uncoveredTopics } = validation.data;
+
+  if (!isGeminiConfigured()) {
+    return NextResponse.json(
+      {
+        error: "Gemini API is not configured in this environment",
+        code: "SERVICE_UNAVAILABLE",
+      },
+      { status: 503 }
+    );
+  }
+
+  try {
     const event = await prisma.academicEvent.findFirst({
       where: { id: eventId, userId: user!.id },
     });
 
     if (!event) {
-      return NextResponse.json({ error: "Event not found" }, { status: 404 });
+      return NextResponse.json(
+        { error: "Event not found", code: "NOT_FOUND" },
+        { status: 404 }
+      );
     }
 
     const today = new Date();
     const daysUntilExam = Math.max(1, differenceInDays(event.date, today));
 
     const papers = await prisma.paper.findMany({
+      where: { userId: user!.id },
       orderBy: { uploadedAt: "desc" },
       select: { id: true, title: true },
     });
@@ -245,6 +277,7 @@ Return this exact structure:
           const claims = await prisma.claim.findMany({
             where: {
               paperId: { in: day.relevantPaperIds.slice(0, 2) },
+              paper: { userId: user!.id },
               verdict: "SUPPORTS",
             },
             take: 2,

@@ -1,41 +1,55 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { requireUser } from "@/lib/auth";
+import { idSchema } from "@/lib/validation";
+import { getFileManager, isGeminiConfigured } from "@/lib/gemini";
 
 /**
  * GET /api/papers/[id]
  *
- * Redirects to the Supabase Storage public URL for the PDF.
- * Never proxies/pipes the file through Vercel — avoids the 4.5MB
- * response-body limit and the 10s serverless timeout.
+ * Authenticates user, verifies ownership, and redirects to the Supabase Storage
+ * URL for the paper's PDF. Never proxies through Vercel.
  */
 export async function GET(
-  req: NextRequest,
+  _req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const { user, errorResponse } = await requireUser();
+  if (errorResponse) return errorResponse;
+
   try {
     const { id } = await params;
+    const parsedId = idSchema.safeParse(id);
+    if (!parsedId.success) {
+      return NextResponse.json(
+        { error: "Invalid paper ID format", code: "INVALID_INPUT" },
+        { status: 400 }
+      );
+    }
 
-    const paper = await prisma.paper.findUnique({
-      where: { id },
+    const paper = await prisma.paper.findFirst({
+      where: { id: parsedId.data, userId: user!.id },
     });
 
     if (!paper) {
-      return NextResponse.json({ error: "Paper not found" }, { status: 404 });
+      return NextResponse.json(
+        { error: "Paper not found", code: "NOT_FOUND" },
+        { status: 404 }
+      );
     }
 
-    // Redirect the browser directly to Supabase Storage — never pipe through Vercel
     if (paper.supabaseUrl) {
       return NextResponse.redirect(paper.supabaseUrl);
     }
 
     return NextResponse.json(
-      { error: "No PDF URL found for this paper" },
+      { error: "No PDF URL found for this paper", code: "NOT_FOUND" },
       { status: 404 }
     );
   } catch (err) {
     console.error("[papers/get] Error:", err);
     return NextResponse.json(
-      { error: "Failed to fetch paper" },
+      { error: "Failed to fetch paper", code: "INTERNAL_ERROR" },
       { status: 500 }
     );
   }
@@ -44,49 +58,61 @@ export async function GET(
 /**
  * DELETE /api/papers/[id]
  *
- * Deletes the paper from the database and attempts to delete
- * the associated file from Gemini to free up space.
+ * Authenticates user, verifies resource ownership, cleans up claims and paper,
+ * and frees up Gemini file storage if applicable.
  */
 export async function DELETE(
-  req: NextRequest,
+  _req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const { user, errorResponse } = await requireUser();
+  if (errorResponse) return errorResponse;
+
   try {
     const { id } = await params;
+    const parsedId = idSchema.safeParse(id);
+    if (!parsedId.success) {
+      return NextResponse.json(
+        { error: "Invalid paper ID format", code: "INVALID_INPUT" },
+        { status: 400 }
+      );
+    }
 
-    const paper = await prisma.paper.findUnique({
-      where: { id },
+    const paper = await prisma.paper.findFirst({
+      where: { id: parsedId.data, userId: user!.id },
     });
 
     if (!paper) {
-      return NextResponse.json({ error: "Paper not found" }, { status: 404 });
+      return NextResponse.json(
+        { error: "Paper not found", code: "NOT_FOUND" },
+        { status: 404 }
+      );
     }
 
-    // Attempt to delete from Gemini to free up space
-    if (paper.geminiFileId) {
+    // Attempt to delete from Gemini File API if configured
+    if (paper.geminiFileId && isGeminiConfigured()) {
       try {
-        const { GoogleAIFileManager } = await import("@google/generative-ai/server");
-        const fileManager = new GoogleAIFileManager(process.env.GOOGLE_API_KEY!);
+        const fileManager = getFileManager();
         await fileManager.deleteFile(paper.geminiFileId);
       } catch (err) {
         console.error("[papers/delete] Failed to delete file from Gemini:", err);
       }
     }
 
-    // Delete related claims first, then delete the paper
+    // Delete related claims first, then the paper
     await prisma.claim.deleteMany({
-      where: { paperId: id },
+      where: { paperId: paper.id },
     });
 
     await prisma.paper.delete({
-      where: { id },
+      where: { id: paper.id },
     });
 
     return NextResponse.json({ success: true });
   } catch (err) {
     console.error("[papers/delete] Error deleting paper:", err);
     return NextResponse.json(
-      { error: "Failed to delete paper" },
+      { error: "Failed to delete paper", code: "INTERNAL_ERROR" },
       { status: 500 }
     );
   }

@@ -11,13 +11,32 @@ export async function PATCH(req: NextRequest) {
   const { user, errorResponse } = await requireUser();
   if (errorResponse) return errorResponse;
 
+  let body: unknown;
   try {
-    const { planId, dayIndex, completed } = await req.json();
+    body = await req.json();
+  } catch {
+    return NextResponse.json(
+      { error: "Invalid JSON body", code: "INVALID_JSON" },
+      { status: 400 }
+    );
+  }
 
-    if (!planId || typeof dayIndex !== "number") {
-      return NextResponse.json({ error: "Missing planId or dayIndex" }, { status: 400 });
-    }
+  const { progressPatchSchema } = await import("@/lib/validation");
+  const validation = progressPatchSchema.safeParse(body);
+  if (!validation.success) {
+    return NextResponse.json(
+      {
+        error: "Validation failed",
+        code: "INVALID_INPUT",
+        details: validation.error.format(),
+      },
+      { status: 400 }
+    );
+  }
 
+  const { planId, dayIndex, completed } = validation.data;
+
+  try {
     const plan = await prisma.studyPlan.findFirst({
       where: {
         id: planId,

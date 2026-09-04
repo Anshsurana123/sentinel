@@ -1,7 +1,16 @@
 import { tavily } from "@tavily/core";
 import { incrementTavilyCount } from "./tavilyQuota";
 
-const client = tavily({ apiKey: process.env.TAVILY_API_KEY! });
+function getTavilyClient() {
+  const apiKey = process.env.TAVILY_API_KEY;
+  if (!apiKey || !apiKey.trim()) return null;
+  try {
+    return tavily({ apiKey });
+  } catch (err) {
+    console.error("[tavily] Failed to initialize Tavily client:", err);
+    return null;
+  }
+}
 
 // ─── YouTube Video Search ────────────────────────────────────────────────────
 
@@ -9,6 +18,9 @@ export async function searchYouTubeLecture(
   topic: string,
   subject: string
 ): Promise<{ label: string; url: string; description: string } | null> {
+  const client = getTavilyClient();
+  if (!client) return null;
+
   try {
     const query = `${topic} ${subject} lecture tutorial site:youtube.com`;
 
@@ -46,6 +58,9 @@ export async function searchQuestionBank(
   topic: string,
   subject: string
 ): Promise<{ label: string; url: string; description: string } | null> {
+  const client = getTavilyClient();
+  if (!client) return null;
+
   try {
     const khanQuery = `${topic} ${subject} practice problems site:khanacademy.org`;
 
@@ -103,6 +118,9 @@ export async function searchFormulaSheet(
   topic: string,
   subject: string
 ): Promise<{ label: string; url: string; description: string } | null> {
+  const client = getTavilyClient();
+  if (!client) return null;
+
   try {
     const query = `${topic} ${subject} formula sheet cheatsheet`;
 

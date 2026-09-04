@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import { rosettaParseSchema } from "@/lib/validation";
+import { getGenAI, isGeminiConfigured } from "@/lib/gemini";
 
 const systemInstruction = `You are a physics-to-calculus translation engine. When given a physics equation, return ONLY a valid JSON object with no markdown, no preamble, no explanation outside the JSON.
 Return this exact shape:
@@ -25,19 +26,41 @@ Return this exact shape:
 }`;
 
 export async function POST(req: NextRequest) {
+  let body: unknown;
   try {
-    const { equation } = await req.json();
+    body = await req.json();
+  } catch {
+    return NextResponse.json(
+      { error: "Invalid JSON body", code: "INVALID_JSON" },
+      { status: 400 }
+    );
+  }
 
-    if (!equation) {
-      return NextResponse.json({ error: "Missing equation" }, { status: 400 });
-    }
+  const validation = rosettaParseSchema.safeParse(body);
+  if (!validation.success) {
+    return NextResponse.json(
+      {
+        error: "Validation failed",
+        code: "INVALID_INPUT",
+        details: validation.error.format(),
+      },
+      { status: 400 }
+    );
+  }
 
-    const apiKey = process.env.GOOGLE_API_KEY;
-    if (!apiKey) {
-      return NextResponse.json({ error: "GOOGLE_API_KEY is missing" }, { status: 500 });
-    }
+  if (!isGeminiConfigured()) {
+    return NextResponse.json(
+      {
+        error: "Gemini API is not configured in this environment",
+        code: "SERVICE_UNAVAILABLE",
+      },
+      { status: 503 }
+    );
+  }
 
-    const genAI = new GoogleGenerativeAI(apiKey);
+  try {
+    const { equation } = validation.data;
+    const genAI = getGenAI();
     const model = genAI.getGenerativeModel({
       model: "gemini-2.5-flash",
       systemInstruction: systemInstruction,
@@ -61,13 +84,32 @@ export async function POST(req: NextRequest) {
     try {
       const parsed = JSON.parse(jsonStr);
       return NextResponse.json(parsed);
-    } catch (parseError) {
-      console.error("Failed to parse Gemini response as JSON:", jsonStr);
-      return NextResponse.json({ error: "Failed to parse API response. Invalid format returned." }, { status: 500 });
+    } catch {
+      console.error("[rosetta/parse] Failed to parse Gemini response as JSON:", jsonStr);
+      return NextResponse.json(
+        {
+          error: "Failed to parse API response. Invalid format returned.",
+          code: "MALFORMED_OUTPUT",
+        },
+        { status: 422 }
+      );
+    }
+  } catch (error: any) {
+    console.error("[rosetta/parse] Error:", error?.message ?? error);
+    const msg = error instanceof Error ? error.message : String(error);
+    if (msg.includes("429") || msg.includes("Quota") || msg.includes("RESOURCE_EXHAUSTED")) {
+      return NextResponse.json(
+        {
+          error: "Gemini API quota exceeded. Please try again later.",
+          code: "QUOTA_EXCEEDED",
+        },
+        { status: 429 }
+      );
     }
 
-  } catch (error: any) {
-    console.error("Rosetta API Error:", error);
-    return NextResponse.json({ error: error.message || "Internal Server Error" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Translation processing failed", code: "PROCESSING_FAILED" },
+      { status: 500 }
+    );
   }
 }

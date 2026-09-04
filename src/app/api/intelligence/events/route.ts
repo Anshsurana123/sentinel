@@ -43,12 +43,30 @@ export async function POST(req: NextRequest) {
   if (errorResponse) return errorResponse;
 
   try {
-    const body = await req.json();
-    const { title, eventType, subject, date, source } = body;
-
-    if (!title || !eventType || !date) {
-      return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid JSON body", code: "INVALID_JSON" },
+        { status: 400 }
+      );
     }
+
+    const { academicEventSchema } = await import("@/lib/validation");
+    const validation = academicEventSchema.safeParse(body);
+    if (!validation.success) {
+      return NextResponse.json(
+        {
+          error: "Validation failed",
+          code: "INVALID_INPUT",
+          details: validation.error.format(),
+        },
+        { status: 400 }
+      );
+    }
+
+    const { title, eventType, subject, date, source } = validation.data;
 
     const event = await prisma.academicEvent.create({
       data: {

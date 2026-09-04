@@ -5,19 +5,22 @@ export default async function middleware(request: NextRequest) {
   const { response, user } = await updateSession(request);
   const { pathname } = request.nextUrl;
 
-  // Add /api/papers to publicRoutes so the PDF viewer can fetch PDFs without getting blocked by auth middleware
+  // Only authentication routes and the standalone Rosetta playground are public.
+  // /api/papers is strictly protected; paper metadata and PDF streaming require authentication.
   const publicRoutes = [
     "/auth",
     "/auth/callback",
     "/rosetta",
     "/api/rosetta",
-    "/api/papers",
   ];
   const isPublic = publicRoutes.some((route) => pathname.startsWith(route));
 
   if (!user && !isPublic) {
     if (pathname.startsWith("/api/")) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return NextResponse.json(
+        { error: "Unauthorized", code: "UNAUTHORIZED" },
+        { status: 401 }
+      );
     }
 
     const url = request.nextUrl.clone();

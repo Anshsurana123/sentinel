@@ -18,7 +18,28 @@ export async function POST(req: NextRequest) {
     const file = formData.get("file") as File | null;
 
     if (!file) {
-      return NextResponse.json({ error: "No file provided" }, { status: 400 });
+      return NextResponse.json(
+        { error: "No file provided", code: "INVALID_INPUT" },
+        { status: 400 }
+      );
+    }
+
+    if (file.size > 15 * 1024 * 1024) {
+      return NextResponse.json(
+        { error: "File size exceeds 15MB limit", code: "FILE_TOO_LARGE" },
+        { status: 400 }
+      );
+    }
+
+    const { isGeminiConfigured } = await import("@/lib/gemini");
+    if (!isGeminiConfigured()) {
+      return NextResponse.json(
+        {
+          error: "Gemini API is not configured in this environment",
+          code: "SERVICE_UNAVAILABLE",
+        },
+        { status: 503 }
+      );
     }
 
     const bytes = await file.arrayBuffer();

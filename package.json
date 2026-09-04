@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test": "tsx --test tests/**/*.test.ts",
     "postinstall": "prisma generate",
     "start:bot": "tsx scripts/live-discord-listener.ts",
     "start:whatsapp": "tsx scripts/live-whatsapp-listener.ts"
